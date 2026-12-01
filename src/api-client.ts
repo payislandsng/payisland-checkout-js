@@ -10,7 +10,10 @@ export class ApiClient {
   private readonly baseUrl: string;
   private checkoutToken?: string;
 
-  constructor(baseUrl: string) {
+  constructor(
+    baseUrl: string,
+    private readonly staging = false,
+  ) {
     this.baseUrl = baseUrl;
   }
 
@@ -94,6 +97,7 @@ export class ApiClient {
     try {
       response = await fetch(`${this.baseUrl}${path}`, {
         ...init,
+        ...(this.staging ? { redirect: "error" as const } : {}),
         headers: {
           Accept: "application/json",
           ...(init.method !== "GET"

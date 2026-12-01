@@ -1,6 +1,7 @@
 import type { BootstrapPayload, CheckoutErrorPayload, CheckoutTheme, PaymentChannel, VerificationPayload } from "./types";
 type CloseReason = "user" | "programmatic";
 interface ModalOptions {
+    staging?: boolean;
     container?: HTMLElement | string;
     theme: CheckoutTheme;
     onClose: (reason: CloseReason) => void;
