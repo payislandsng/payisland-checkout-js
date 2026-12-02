@@ -7,6 +7,7 @@ export interface CheckoutTheme {
 }
 export interface PayIslandCheckoutOptions {
     reference: string;
+    environment?: "production" | "staging";
     container?: HTMLElement | string;
     channels?: PaymentChannel[];
     theme?: CheckoutTheme;

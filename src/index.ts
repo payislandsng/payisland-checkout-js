@@ -17,6 +17,9 @@ import {
   getPollDelay,
   normalizeStatus,
   resolveApiBaseUrl,
+  STAGING_API_BASE,
+  STAGING_CHECKOUT_BASE,
+  stagingCheckoutUrl,
   validateReference,
 } from "./utils";
 
@@ -30,6 +33,8 @@ export type {
 interface ActiveCheckout {
   options: PayIslandCheckoutOptions;
   reference: string;
+  staging: boolean;
+  receiptBaseUrl: string;
   api?: ApiClient;
   modal: CheckoutModal;
   poller: VerificationPoller;
@@ -57,8 +62,18 @@ export function open(options: PayIslandCheckoutOptions): void {
   }
 
   let api: ApiClient;
+  let staging: boolean;
+  let receiptBaseUrl: string;
   try {
-    api = new ApiClient(resolveApiBaseUrl(options.__apiBaseUrl));
+    const apiBaseUrl = resolveApiBaseUrl(
+      options.__apiBaseUrl,
+      options.environment,
+    );
+    staging = apiBaseUrl === STAGING_API_BASE;
+    receiptBaseUrl = staging
+      ? stagingCheckoutUrl(options.__receiptBaseUrl ?? STAGING_CHECKOUT_BASE)
+      : (options.__receiptBaseUrl ?? "https://checkout.payislands.com");
+    api = new ApiClient(apiBaseUrl, staging);
   } catch (error) {
     const payload = toErrorPayload(error);
     options.onError?.(payload);
@@ -73,6 +88,7 @@ export function open(options: PayIslandCheckoutOptions): void {
   });
   const poller = new VerificationPoller();
   const modal = new CheckoutModal({
+    staging,
     container: options.container,
     theme: options.theme ?? {},
     onClose: (reason) => close(reason === "user"),
@@ -95,6 +111,8 @@ export function open(options: PayIslandCheckoutOptions): void {
   active = {
     options,
     reference,
+    staging,
+    receiptBaseUrl,
     api,
     modal,
     poller,
@@ -221,7 +239,13 @@ function beginActiveStatusChecks(): void {
 
 function handleCardFrameMessage(event: MessageEvent): void {
   const checkout = active;
-  if (!checkout || !isTrustedCardFrameOrigin(event.origin)) return;
+  if (
+    !checkout ||
+    !isTrustedCardFrameOrigin(event.origin) ||
+    (checkout.staging && event.origin !== STAGING_CHECKOUT_BASE) ||
+    !checkout.modal.ownsCardFrame(event.source)
+  )
+    return;
 
   const data = event.data as
     | {
@@ -232,7 +256,7 @@ function handleCardFrameMessage(event: MessageEvent): void {
       }
     | undefined;
   if (data?.source !== "payisland-card-frame") return;
-  if (data.reference && data.reference !== checkout.reference) return;
+  if (data.reference !== checkout.reference) return;
 
   if (data.event === "card.started") {
     checkout.machine.context.selectedChannel = "card";
@@ -422,10 +446,7 @@ function navigateToReceiptPage(
     typeof transaction.reference === "string" && transaction.reference.trim()
       ? transaction.reference
       : checkout.reference;
-  const url = new URL(
-    "/payment-status",
-    checkout.options.__receiptBaseUrl ?? "https://checkout.payislands.com",
-  );
+  const url = new URL("/payment-status", checkout.receiptBaseUrl);
   url.searchParams.set("reference", reference);
   url.searchParams.set("status", "success");
   if (checkout.machine.context.checkoutToken) {
@@ -511,6 +532,8 @@ function renderValidationError(
   active = {
     options: options ?? { reference: "" },
     reference: "",
+    staging: false,
+    receiptBaseUrl: "",
     modal,
     poller: new VerificationPoller(),
     machine,

@@ -10,6 +10,16 @@ import type {
 } from "./types";
 
 const PRODUCTION_API_BASE = "https://ags.payislands.com";
+export const STAGING_API_BASE = "https://ags-staging.payislands.com";
+export const STAGING_CHECKOUT_BASE = "https://checkout-demo.payislands.com";
+const STAGING_PAGE_HOSTS = new Set([
+  "dashboard-staging.payislands.com",
+  "www.dashboard-staging.payislands.com",
+  "app-demo.payislands.com",
+  "www.app-demo.payislands.com",
+  "checkout-demo.payislands.com",
+  "www.checkout-demo.payislands.com",
+]);
 const TERMINAL_SUCCESS = new Set(["paid", "successful", "success"]);
 const TERMINAL_FAILURE = new Set([
   "failed",
@@ -63,11 +73,46 @@ export function validateReference(reference: unknown): string {
   return normalized;
 }
 
-export function resolveApiBaseUrl(override?: string): string {
+export function resolveApiBaseUrl(
+  override?: string,
+  environment?: "production" | "staging",
+): string {
+  const stagingPage = STAGING_PAGE_HOSTS.has(window.location.hostname);
+  if (
+    (environment !== undefined &&
+      environment !== "production" &&
+      environment !== "staging") ||
+    (stagingPage && environment === "production")
+  ) {
+    throw new CheckoutError({
+      code: "environment_not_allowed",
+      message: "Checkout environment conflicts with this page.",
+    });
+  }
+  const normalized = override?.replace(/\/+$/, "");
+  if (environment === "production" && normalized === STAGING_API_BASE) {
+    throw new CheckoutError({
+      code: "environment_not_allowed",
+      message: "Production checkout cannot select a staging API override.",
+    });
+  }
+  if (
+    stagingPage ||
+    environment === "staging" ||
+    normalized === STAGING_API_BASE
+  ) {
+    if (override !== undefined && normalized !== STAGING_API_BASE) {
+      throw new CheckoutError({
+        code: "api_base_not_allowed",
+        message: "Staging checkout requires the approved staging API.",
+      });
+    }
+    return STAGING_API_BASE;
+  }
   if (!override) return PRODUCTION_API_BASE;
-
-  const currentHost = window.location.hostname;
-  const allowedHost = ["localhost", "127.0.0.1", "::1"].includes(currentHost);
+  const allowedHost = ["localhost", "127.0.0.1", "::1"].includes(
+    window.location.hostname,
+  );
   if (!allowedHost) {
     throw new CheckoutError({
       code: "api_base_not_allowed",
@@ -75,8 +120,26 @@ export function resolveApiBaseUrl(override?: string): string {
         "API base overrides are only available for local development and testing.",
     });
   }
+  return normalized!;
+}
 
-  return override.replace(/\/+$/, "");
+export function stagingCheckoutUrl(value: string): string {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new CheckoutError({
+      code: "checkout_url_not_allowed",
+      message: "Staging checkout requires its approved hosted origin.",
+    });
+  }
+  if (url.origin !== STAGING_CHECKOUT_BASE || url.username || url.password) {
+    throw new CheckoutError({
+      code: "checkout_url_not_allowed",
+      message: "Staging checkout requires its approved hosted origin.",
+    });
+  }
+  return url.toString();
 }
 
 export function getRequestId(headers: Headers): string | undefined {

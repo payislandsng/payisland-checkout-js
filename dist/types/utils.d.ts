@@ -1,4 +1,6 @@
 import type { BankTransferPayload, BootstrapPayload, CheckoutErrorPayload, CustomerPayload, MerchantPayload, PaymentChannel, TransactionPayload, VerificationPayload } from "./types";
+export declare const STAGING_API_BASE = "https://ags-staging.payislands.com";
+export declare const STAGING_CHECKOUT_BASE = "https://checkout-demo.payislands.com";
 export declare class CheckoutError extends Error {
     code: string;
     status?: number;
@@ -7,7 +9,8 @@ export declare class CheckoutError extends Error {
     toPayload(): CheckoutErrorPayload;
 }
 export declare function validateReference(reference: unknown): string;
-export declare function resolveApiBaseUrl(override?: string): string;
+export declare function resolveApiBaseUrl(override?: string, environment?: "production" | "staging"): string;
+export declare function stagingCheckoutUrl(value: string): string;
 export declare function getRequestId(headers: Headers): string | undefined;
 export declare function normalizeStatus(raw: unknown): "success" | "failed" | "expired" | "pending" | "unknown";
 export declare function extractTransaction(payload?: BootstrapPayload | VerificationPayload): TransactionPayload;

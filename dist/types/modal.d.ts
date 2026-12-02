@@ -1,6 +1,7 @@
 import type { BootstrapPayload, CheckoutErrorPayload, CheckoutTheme, PaymentChannel, VerificationPayload } from "./types";
 type CloseReason = "user" | "programmatic";
 interface ModalOptions {
+    staging?: boolean;
     container?: HTMLElement | string;
     theme: CheckoutTheme;
     onClose: (reason: CloseReason) => void;
@@ -21,6 +22,7 @@ export declare class CheckoutModal {
     private loadingChannel?;
     constructor(options: ModalOptions);
     mount(): void;
+    ownsCardFrame(source: MessageEventSource | null): boolean;
     destroy(): void;
     renderLoading(): void;
     getSelectedChannel(): PaymentChannel | undefined;

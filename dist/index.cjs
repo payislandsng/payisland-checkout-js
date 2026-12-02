@@ -28,6 +28,16 @@ module.exports = __toCommonJS(index_exports);
 
 // src/utils.ts
 var PRODUCTION_API_BASE = "https://ags.payislands.com";
+var STAGING_API_BASE = "https://ags-staging.payislands.com";
+var STAGING_CHECKOUT_BASE = "https://checkout-demo.payislands.com";
+var STAGING_PAGE_HOSTS = /* @__PURE__ */ new Set([
+  "dashboard-staging.payislands.com",
+  "www.dashboard-staging.payislands.com",
+  "app-demo.payislands.com",
+  "www.app-demo.payislands.com",
+  "checkout-demo.payislands.com",
+  "www.checkout-demo.payislands.com"
+]);
 var TERMINAL_SUCCESS = /* @__PURE__ */ new Set(["paid", "successful", "success"]);
 var TERMINAL_FAILURE = /* @__PURE__ */ new Set([
   "failed",
@@ -70,17 +80,59 @@ function validateReference(reference) {
   }
   return normalized;
 }
-function resolveApiBaseUrl(override) {
+function resolveApiBaseUrl(override, environment) {
+  const stagingPage = STAGING_PAGE_HOSTS.has(window.location.hostname);
+  if (environment !== void 0 && environment !== "production" && environment !== "staging" || stagingPage && environment === "production") {
+    throw new CheckoutError({
+      code: "environment_not_allowed",
+      message: "Checkout environment conflicts with this page."
+    });
+  }
+  const normalized = override?.replace(/\/+$/, "");
+  if (environment === "production" && normalized === STAGING_API_BASE) {
+    throw new CheckoutError({
+      code: "environment_not_allowed",
+      message: "Production checkout cannot select a staging API override."
+    });
+  }
+  if (stagingPage || environment === "staging" || normalized === STAGING_API_BASE) {
+    if (override !== void 0 && normalized !== STAGING_API_BASE) {
+      throw new CheckoutError({
+        code: "api_base_not_allowed",
+        message: "Staging checkout requires the approved staging API."
+      });
+    }
+    return STAGING_API_BASE;
+  }
   if (!override) return PRODUCTION_API_BASE;
-  const currentHost = window.location.hostname;
-  const allowedHost = ["localhost", "127.0.0.1", "::1"].includes(currentHost);
+  const allowedHost = ["localhost", "127.0.0.1", "::1"].includes(
+    window.location.hostname
+  );
   if (!allowedHost) {
     throw new CheckoutError({
       code: "api_base_not_allowed",
       message: "API base overrides are only available for local development and testing."
     });
   }
-  return override.replace(/\/+$/, "");
+  return normalized;
+}
+function stagingCheckoutUrl(value) {
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new CheckoutError({
+      code: "checkout_url_not_allowed",
+      message: "Staging checkout requires its approved hosted origin."
+    });
+  }
+  if (url.origin !== STAGING_CHECKOUT_BASE || url.username || url.password) {
+    throw new CheckoutError({
+      code: "checkout_url_not_allowed",
+      message: "Staging checkout requires its approved hosted origin."
+    });
+  }
+  return url.toString();
 }
 function getRequestId(headers) {
   return headers.get("x-request-id") ?? headers.get("x-correlation-id") ?? headers.get("x-trace-id") ?? void 0;
@@ -252,7 +304,8 @@ function friendlyApiError(status, requestId) {
 
 // src/api-client.ts
 var ApiClient = class {
-  constructor(baseUrl) {
+  constructor(baseUrl, staging = false) {
+    this.staging = staging;
     this.baseUrl = baseUrl;
   }
   setCheckoutToken(token) {
@@ -313,6 +366,7 @@ var ApiClient = class {
     try {
       response = await fetch(`${this.baseUrl}${path}`, {
         ...init,
+        ...this.staging ? { redirect: "error" } : {},
         headers: {
           Accept: "application/json",
           ...init.method !== "GET" ? { "Content-Type": "application/json" } : {},
@@ -1015,6 +1069,12 @@ var CheckoutModal = class {
     this.renderShell();
     this.focusFirst();
   }
+  ownsCardFrame(source) {
+    const frame = this.root.querySelector(
+      "iframe.pi-card-frame"
+    );
+    return Boolean(frame?.contentWindow && source === frame.contentWindow);
+  }
   destroy() {
     this.stopCountdown();
     this.host.remove();
@@ -1300,7 +1360,7 @@ var CheckoutModal = class {
       `;
     }
     if (channel === "card") {
-      const frameUrl = buildCardFrameUrl(payload);
+      const frameUrl = buildCardFrameUrl(payload, this.options.staging);
       if (frameUrl) {
         return `
           <section class="pi-card-frame-card" aria-label="Secure card payment">
@@ -1468,13 +1528,13 @@ function labelForStatus(status) {
   if (!normalized) return "Pending confirmation";
   return normalized.replace(/[-_]+/g, " ");
 }
-function buildCardFrameUrl(payload) {
+function buildCardFrameUrl(payload, staging = false) {
   const transaction = extractTransaction(payload);
   const reference = typeof transaction.reference === "string" && transaction.reference.trim() ? transaction.reference.trim() : typeof payload.reference === "string" && payload.reference.trim() ? payload.reference.trim() : void 0;
   if (!reference) return void 0;
   const rawAuthorizationUrl = extractAuthorizationUrl(payload);
   if (!rawAuthorizationUrl) return void 0;
-  const authorizationUrl = safeUrl(rawAuthorizationUrl);
+  const authorizationUrl = staging ? stagingCheckoutUrl(rawAuthorizationUrl) : safeUrl(rawAuthorizationUrl);
   const frame = new URL(
     "/sdk/card-frame",
     authorizationUrl ?? "https://checkout.payislands.com"
@@ -1592,8 +1652,16 @@ function open(options) {
     return;
   }
   let api;
+  let staging;
+  let receiptBaseUrl;
   try {
-    api = new ApiClient(resolveApiBaseUrl(options.__apiBaseUrl));
+    const apiBaseUrl = resolveApiBaseUrl(
+      options.__apiBaseUrl,
+      options.environment
+    );
+    staging = apiBaseUrl === STAGING_API_BASE;
+    receiptBaseUrl = staging ? stagingCheckoutUrl(options.__receiptBaseUrl ?? STAGING_CHECKOUT_BASE) : options.__receiptBaseUrl ?? "https://checkout.payislands.com";
+    api = new ApiClient(apiBaseUrl, staging);
   } catch (error) {
     const payload = toErrorPayload(error);
     options.onError?.(payload);
@@ -1607,6 +1675,7 @@ function open(options) {
   });
   const poller = new VerificationPoller();
   const modal = new CheckoutModal({
+    staging,
     container: options.container,
     theme: options.theme ?? {},
     onClose: (reason) => close(reason === "user"),
@@ -1628,6 +1697,8 @@ function open(options) {
   active = {
     options,
     reference,
+    staging,
+    receiptBaseUrl,
     api,
     modal,
     poller,
@@ -1737,10 +1808,11 @@ function beginActiveStatusChecks() {
 }
 function handleCardFrameMessage(event) {
   const checkout = active;
-  if (!checkout || !isTrustedCardFrameOrigin(event.origin)) return;
+  if (!checkout || !isTrustedCardFrameOrigin(event.origin) || checkout.staging && event.origin !== STAGING_CHECKOUT_BASE || !checkout.modal.ownsCardFrame(event.source))
+    return;
   const data = event.data;
   if (data?.source !== "payisland-card-frame") return;
-  if (data.reference && data.reference !== checkout.reference) return;
+  if (data.reference !== checkout.reference) return;
   if (data.event === "card.started") {
     checkout.machine.context.selectedChannel = "card";
     checkout.poller.stop();
@@ -1882,10 +1954,7 @@ function callErrorOnce(payload) {
 function navigateToReceiptPage(checkout, transaction) {
   if (typeof window === "undefined") return;
   const reference = typeof transaction.reference === "string" && transaction.reference.trim() ? transaction.reference : checkout.reference;
-  const url = new URL(
-    "/payment-status",
-    checkout.options.__receiptBaseUrl ?? "https://checkout.payislands.com"
-  );
+  const url = new URL("/payment-status", checkout.receiptBaseUrl);
   url.searchParams.set("reference", reference);
   url.searchParams.set("status", "success");
   if (checkout.machine.context.checkoutToken) {
@@ -1944,6 +2013,8 @@ function renderValidationError(options, error) {
   active = {
     options: options ?? { reference: "" },
     reference: "",
+    staging: false,
+    receiptBaseUrl: "",
     modal,
     poller: new VerificationPoller(),
     machine,

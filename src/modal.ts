@@ -21,11 +21,13 @@ import {
   merchantDisplayName,
   normalizePaymentChannel,
   safeUrl,
+  stagingCheckoutUrl,
 } from "./utils";
 
 type CloseReason = "user" | "programmatic";
 
 interface ModalOptions {
+  staging?: boolean;
   container?: HTMLElement | string;
   theme: CheckoutTheme;
   onClose: (reason: CloseReason) => void;
@@ -69,6 +71,13 @@ export class CheckoutModal {
     (container ?? document.body).appendChild(this.host);
     this.renderShell();
     this.focusFirst();
+  }
+
+  ownsCardFrame(source: MessageEventSource | null): boolean {
+    const frame = this.root.querySelector<HTMLIFrameElement>(
+      "iframe.pi-card-frame",
+    );
+    return Boolean(frame?.contentWindow && source === frame.contentWindow);
   }
 
   destroy(): void {
@@ -427,7 +436,7 @@ export class CheckoutModal {
     }
 
     if (channel === "card") {
-      const frameUrl = buildCardFrameUrl(payload);
+      const frameUrl = buildCardFrameUrl(payload, this.options.staging);
       if (frameUrl) {
         return `
           <section class="pi-card-frame-card" aria-label="Secure card payment">
@@ -633,7 +642,10 @@ function labelForStatus(status?: string): string {
   return normalized.replace(/[-_]+/g, " ");
 }
 
-function buildCardFrameUrl(payload: BootstrapPayload): string | undefined {
+function buildCardFrameUrl(
+  payload: BootstrapPayload,
+  staging = false,
+): string | undefined {
   const transaction = extractTransaction(payload);
   const reference =
     typeof transaction.reference === "string" && transaction.reference.trim()
@@ -645,7 +657,9 @@ function buildCardFrameUrl(payload: BootstrapPayload): string | undefined {
 
   const rawAuthorizationUrl = extractAuthorizationUrl(payload);
   if (!rawAuthorizationUrl) return undefined;
-  const authorizationUrl = safeUrl(rawAuthorizationUrl);
+  const authorizationUrl = staging
+    ? stagingCheckoutUrl(rawAuthorizationUrl)
+    : safeUrl(rawAuthorizationUrl);
 
   const frame = new URL(
     "/sdk/card-frame",
